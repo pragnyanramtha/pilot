@@ -1,0 +1,121 @@
+import React, { useState, useEffect } from 'react';
+import { clsx } from 'clsx';
+import { useBackgroundConnection } from './hooks';
+import { Header, ChatList, TaskInput, ProgressBar, SettingsPanel } from './components';
+
+export default function App() {
+  const [error, setError] = useState<string | null>(null);
+  
+  // Wrap the hook in error boundary
+  let hookResult;
+  try {
+    hookResult = useBackgroundConnection();
+  } catch (e) {
+    console.error('Hook error:', e);
+    return (
+      <div className="h-full flex items-center justify-center bg-white p-4">
+        <div className="text-center">
+          <h1 className="text-xl font-bold text-red-500 mb-2">Error</h1>
+          <p className="text-gray-600">{String(e)}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const {
+    isConnected,
+    settings,
+    messages,
+    taskState,
+    sendTask,
+    cancelTask,
+    saveSettings,
+    clearMessages,
+  } = hookResult;
+
+  const [showSettings, setShowSettings] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+
+  // Handle theme
+  useEffect(() => {
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    
+    if (settings.theme === 'dark' || (settings.theme === 'system' && prefersDark)) {
+      setIsDark(true);
+      document.documentElement.classList.add('dark');
+    } else {
+      setIsDark(false);
+      document.documentElement.classList.remove('dark');
+    }
+  }, [settings.theme]);
+
+  const toggleTheme = () => {
+    const newTheme = isDark ? 'light' : 'dark';
+    saveSettings({ ...settings, theme: newTheme });
+  };
+
+  // Check if API key is set
+  const hasApiKey = !!settings.groqApiKey;
+
+  return (
+    <div
+      className={clsx(
+        'h-full flex flex-col',
+        'bg-white dark:bg-dark-bg',
+        'text-gray-900 dark:text-gray-100'
+      )}
+    >
+      {/* Header */}
+      <Header
+        onSettingsClick={() => setShowSettings(true)}
+        onClearClick={clearMessages}
+        isDark={isDark}
+        onThemeToggle={toggleTheme}
+        isConnected={isConnected}
+      />
+
+      {/* Progress bar */}
+      <ProgressBar
+        current={taskState.currentStep}
+        max={taskState.maxSteps}
+        isRunning={taskState.isRunning}
+      />
+
+      {/* API Key warning */}
+      {!hasApiKey && (
+        <div className="mx-4 mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+          <p className="text-sm text-amber-800 dark:text-amber-200">
+            ⚠️ Please configure your Groq API key in{' '}
+            <button
+              onClick={() => setShowSettings(true)}
+              className="font-medium underline hover:no-underline"
+            >
+              settings
+            </button>{' '}
+            to get started.
+          </p>
+        </div>
+      )}
+
+      {/* Chat messages */}
+      <ChatList messages={messages} />
+
+      {/* Input */}
+      <TaskInput
+        onSubmit={sendTask}
+        onCancel={cancelTask}
+        isRunning={taskState.isRunning}
+        disabled={!hasApiKey}
+      />
+
+      {/* Settings modal */}
+      {showSettings && (
+        <SettingsPanel
+          settings={settings}
+          onSave={saveSettings}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+    </div>
+  );
+}
