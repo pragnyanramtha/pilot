@@ -1,19 +1,35 @@
 /**
  * AI Agent - Orchestrates browser automation using Groq LLM
+ * Supports two modes:
+ * - 'fast': ReAct loop (observe → decide → act → repeat)
+ * - 'plan': Create execution plan first, then run deterministically
  */
 
 import { ChatGroq } from '@langchain/groq';
 import { HumanMessage, SystemMessage, AIMessage } from '@langchain/core/messages';
 import { BrowserPage } from '../browser';
 import type { DomTreeResult, ActionResult, Settings, MessageType } from '../types';
-import { SYSTEM_PROMPT, createUserPrompt, formatElementsForPrompt } from './prompts';
+import { SYSTEM_PROMPT, FAST_MODE_SYSTEM_PROMPT, createUserPrompt, createFastModePrompt } from './prompts';
 import type { ActionOutput } from './actions';
 import { logger } from '../utils';
+import { Perception, perception } from './perception';
+import { Planner, formatPlanForDisplay, estimatePlanDuration } from './planner';
+import type { 
+  AgentMode, 
+  AgentState, 
+  ExecutionPlan, 
+  PlanStep, 
+  PlanExecutionState,
+  PerceptionResult,
+  ActionRecord,
+  CompressedElement,
+} from './types';
 
 export interface AgentOptions {
   maxSteps: number;
-  timeoutMs: number; // Overall task timeout in milliseconds
+  timeoutMs: number;
   showHighlights: boolean;
+  mode: AgentMode;
   onEvent: (type: string, data: any) => void;
 }
 
@@ -22,20 +38,30 @@ export interface AgentContext {
   tabId: number;
   page: BrowserPage;
   domTree: DomTreeResult | null;
+  perception: PerceptionResult | null;
   previousActions: string[];
+  actionRecords: ActionRecord[];
   stepCount: number;
-  startTime: number; // Task start timestamp for timeout tracking
+  startTime: number;
   abortController: AbortController;
-  extractedContent?: string; // Content extracted from page
-  cachedContent?: Record<string, string>; // User-cached content for memory
+  extractedContent?: string;
+  cachedContent?: Record<string, string>;
+  // Plan mode
+  plan?: ExecutionPlan;
+  planState?: PlanExecutionState;
 }
 
 export class Agent {
   private llm: ChatGroq;
   private options: AgentOptions;
+  private planner: Planner;
+  private apiKey: string;
+  private modelName: string;
 
   constructor(apiKey: string, modelName: string, options: AgentOptions) {
-    logger.agent('Initializing agent with model:', modelName);
+    logger.agent('Initializing agent with model:', modelName, 'mode:', options.mode);
+    this.apiKey = apiKey;
+    this.modelName = modelName;
     this.llm = new ChatGroq({
       apiKey,
       model: modelName,
@@ -43,18 +69,28 @@ export class Agent {
       maxTokens: 2048,
     });
     this.options = options;
+    this.planner = new Planner(apiKey, modelName);
   }
 
   /**
    * Execute a task on the given tab
    */
   async execute(task: string, tabId: number): Promise<{ success: boolean; message: string }> {
-    logger.agent('Starting task execution:', task.substring(0, 80));
+    if (this.options.mode === 'plan') {
+      return this.executePlanMode(task, tabId);
+    }
+    return this.executeFastMode(task, tabId);
+  }
+
+  /**
+   * FAST MODE: ReAct loop with token-optimized perception
+   */
+  private async executeFastMode(task: string, tabId: number): Promise<{ success: boolean; message: string }> {
+    logger.agent('🚀 Starting FAST mode:', task.substring(0, 80));
     const page = new BrowserPage(tabId);
     const abortController = new AbortController();
     const startTime = Date.now();
 
-    // Set up timeout timer
     const timeoutId = setTimeout(() => {
       logger.warn(`⏰ Task timeout reached (${this.options.timeoutMs}ms)`);
       abortController.abort();
@@ -65,7 +101,9 @@ export class Agent {
       tabId,
       page,
       domTree: null,
+      perception: null,
       previousActions: [],
+      actionRecords: [],
       stepCount: 0,
       startTime,
       abortController,
@@ -73,11 +111,9 @@ export class Agent {
     };
 
     try {
-      this.emit('task_started', { task, tabId, timeoutMs: this.options.timeoutMs });
+      this.emit('task_started', { task, tabId, mode: 'fast', timeoutMs: this.options.timeoutMs });
 
-      // Main execution loop
       for (let step = 0; step < this.options.maxSteps; step++) {
-        // Check if aborted (cancelled or timeout)
         if (abortController.signal.aborted) {
           const elapsed = Date.now() - startTime;
           if (elapsed >= this.options.timeoutMs) {
@@ -86,27 +122,31 @@ export class Agent {
           throw new Error('Task cancelled');
         }
 
-        // Check remaining time and warn if low
         const elapsed = Date.now() - startTime;
         const remaining = this.options.timeoutMs - elapsed;
         if (remaining < 30000 && remaining > 0) {
-          logger.warn(`⚠️ Only ${Math.round(remaining / 1000)}s remaining before timeout`);
+          logger.warn(`⚠️ Only ${Math.round(remaining / 1000)}s remaining`);
         }
 
         context.stepCount = step + 1;
         logger.agent(`📍 Step ${step + 1}/${this.options.maxSteps}`);
         this.emit('step_started', { step: step + 1, maxSteps: this.options.maxSteps });
 
-        // Get current page state
-        logger.browser('Building DOM tree...');
+        // OBSERVE: Get DOM and create compressed perception
+        logger.browser('Building perception...');
         context.domTree = await page.buildDomTree(this.options.showHighlights);
+        context.perception = await perception.perceive(context.domTree, task);
+        
         const pageInfo = await page.getPageInfo();
-        logger.browser('Page:', pageInfo.title, `(${context.domTree?.elements?.length || 0} elements)`);
+        logger.browser(
+          'Page:', context.perception.summary.type, 
+          `(${context.perception.elements.length} elements, ~${context.perception.tokenEstimate} tokens)`
+        );
 
-        // Generate action from LLM
+        // DECIDE: LLM picks action using compressed perception
         logger.agent('🧠 Thinking...');
         logger.time('LLM response');
-        const action = await this.think(context, pageInfo);
+        const action = await this.thinkFast(context, pageInfo);
         logger.timeEnd('LLM response');
 
         if (!action) {
@@ -120,71 +160,349 @@ export class Agent {
 
         // Check if done
         if (action.action.name === 'done') {
-          clearTimeout(timeoutId); // Clear timeout on successful completion
+          clearTimeout(timeoutId);
           logger.agent('✅ Task completed!');
-          logger.info('Answer:', (action.action.params.answer as string).substring(0, 150));
+          const answer = action.action.params.answer as string;
+          logger.info('Answer:', answer.substring(0, 150));
           await page.clearHighlights();
           this.emit('task_completed', {
             success: true,
-            message: action.action.params.answer as string,
+            message: answer,
             steps: context.stepCount,
+            mode: 'fast',
           });
-          return {
-            success: true,
-            message: action.action.params.answer as string,
-          };
+          return { success: true, message: answer };
         }
 
-        // Execute action
+        // ACT: Execute action
         logger.action(`⚡ Executing: ${action.action.name}`);
+        const actionStart = Date.now();
         const result = await this.executeAction(context, action);
+        const actionDuration = Date.now() - actionStart;
+        
         logger.action(`Result: ${result.success ? '✅' : '❌'}`, result.message.substring(0, 80));
         
+        // Record action
+        const record: ActionRecord = {
+          stepNumber: step + 1,
+          timestamp: Date.now(),
+          action: action.action.name,
+          params: action.action.params as Record<string, unknown>,
+          intent: action.thought,
+          result: result.success ? 'success' : 'failed',
+          message: result.message,
+          durationMs: actionDuration,
+        };
+        context.actionRecords.push(record);
         context.previousActions.push(
           `${action.action.name}: ${action.thought} → ${result.success ? 'Success' : 'Failed'}: ${result.message}`
         );
 
-        this.emit('action_completed', {
-          action: action.action.name,
-          result,
-          step: step + 1,
-        });
+        this.emit('action_completed', { action: action.action.name, result, step: step + 1 });
 
-        // Small delay between actions
         await this.delay(500);
       }
 
       // Max steps reached
-      clearTimeout(timeoutId); // Clear timeout
-      logger.warn('⚠️ Max steps reached without completing task');
+      clearTimeout(timeoutId);
+      logger.warn('⚠️ Max steps reached');
       await page.clearHighlights();
       this.emit('task_completed', {
         success: false,
         message: 'Maximum steps reached without completing task',
         steps: context.stepCount,
+        mode: 'fast',
       });
+      return { success: false, message: 'Maximum steps reached without completing task' };
 
-      return {
-        success: false,
-        message: 'Maximum steps reached without completing task',
-      };
     } catch (error) {
-      clearTimeout(timeoutId); // Clear timeout on error
+      clearTimeout(timeoutId);
       await page.clearHighlights();
       const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error('Task failed with error:', errorMessage);
-      
-      this.emit('task_failed', { error: errorMessage });
-      
-      return {
-        success: false,
-        message: errorMessage,
-      };
+      logger.error('Task failed:', errorMessage);
+      this.emit('task_failed', { error: errorMessage, mode: 'fast' });
+      return { success: false, message: errorMessage };
     }
   }
 
   /**
-   * Get next action from LLM
+   * PLAN MODE: Create execution plan, then run deterministically
+   */
+  private async executePlanMode(task: string, tabId: number): Promise<{ success: boolean; message: string }> {
+    logger.agent('📋 Starting PLAN mode:', task.substring(0, 80));
+    const page = new BrowserPage(tabId);
+    const abortController = new AbortController();
+    const startTime = Date.now();
+
+    const timeoutId = setTimeout(() => {
+      logger.warn(`⏰ Task timeout reached (${this.options.timeoutMs}ms)`);
+      abortController.abort();
+    }, this.options.timeoutMs);
+
+    try {
+      this.emit('task_started', { task, tabId, mode: 'plan', timeoutMs: this.options.timeoutMs });
+
+      // PHASE 1: Get initial perception
+      logger.browser('Building initial perception...');
+      const domTree = await page.buildDomTree(this.options.showHighlights);
+      const perceptionResult = await perception.perceive(domTree, task);
+      
+      this.emit('planning_started', { 
+        pageType: perceptionResult.summary.type,
+        elementCount: perceptionResult.elements.length,
+      });
+
+      // PHASE 2: Create plan
+      logger.agent('📋 Creating execution plan...');
+      const plan = await this.planner.createPlan(
+        task,
+        perceptionResult.summary,
+        perceptionResult.elements
+      );
+
+      // Validate plan
+      const elementIds = perceptionResult.elements.map(e => e.id);
+      const validation = this.planner.validatePlan(plan, elementIds);
+      
+      if (!validation.valid) {
+        logger.error('Plan validation failed:', validation.errors);
+        throw new Error(`Invalid plan: ${validation.errors.join(', ')}`);
+      }
+
+      if (validation.warnings.length > 0) {
+        logger.warn('Plan warnings:', validation.warnings);
+      }
+
+      // Emit plan for UI
+      const estimatedTime = estimatePlanDuration(plan);
+      this.emit('plan_created', {
+        plan,
+        displayText: formatPlanForDisplay(plan),
+        estimatedTimeMs: estimatedTime,
+        stepCount: plan.steps.length,
+      });
+
+      // PHASE 3: Execute plan
+      logger.agent('⚡ Executing plan...');
+      const planState: PlanExecutionState = {
+        planId: plan.id,
+        currentStepIndex: 0,
+        completedSteps: [],
+        failedSteps: [],
+        skippedSteps: [],
+        status: 'running',
+        startedAt: Date.now(),
+      };
+
+      for (const step of plan.steps) {
+        if (abortController.signal.aborted) {
+          throw new Error('Task cancelled');
+        }
+
+        planState.currentStepIndex = step.order;
+        logger.agent(`📍 Executing step ${step.order}/${plan.steps.length}: ${step.action}`);
+        this.emit('plan_step_started', { step, planState });
+
+        // Check condition if present
+        if (step.condition) {
+          const pageInfo = await page.getPageInfo();
+          const currentPerception = await perception.perceive(
+            await page.buildDomTree(false), 
+            task
+          );
+          const conditionMet = await this.planner.checkCondition(
+            step.condition,
+            pageInfo.url,
+            context.extractedContent || '',
+            currentPerception.elements.map(e => e.id)
+          );
+
+          if (!conditionMet) {
+            logger.agent(`Condition not met for step ${step.id}, skipping`);
+            planState.skippedSteps.push(step.id);
+            this.emit('plan_step_skipped', { step, reason: 'condition not met' });
+            continue;
+          }
+        }
+
+        // Execute step
+        let result: ActionResult;
+        let retries = 0;
+        const maxRetries = step.maxRetries || 1;
+
+        do {
+          result = await this.executePlanStep(page, step, perceptionResult);
+          
+          if (!result.success && step.onFailure === 'retry' && retries < maxRetries) {
+            retries++;
+            logger.warn(`Step failed, retrying (${retries}/${maxRetries})...`);
+            await this.delay(1000);
+            
+            // Refresh perception for retry
+            const freshDom = await page.buildDomTree(this.options.showHighlights);
+            perceptionResult = await perception.perceive(freshDom, task);
+          } else {
+            break;
+          }
+        } while (retries <= maxRetries);
+
+        // Handle result
+        if (result.success) {
+          planState.completedSteps.push(step.id);
+          this.emit('plan_step_completed', { step, result });
+        } else {
+          planState.failedSteps.push(step.id);
+          this.emit('plan_step_failed', { step, result });
+
+          if (step.onFailure === 'abort') {
+            throw new Error(`Critical step failed: ${step.intent} - ${result.message}`);
+          }
+        }
+
+        // Wait after step if specified
+        if (step.waitAfter) {
+          await this.delay(step.waitAfter);
+        }
+      }
+
+      // Plan completed
+      clearTimeout(timeoutId);
+      planState.status = 'completed';
+      
+      const successMessage = `Plan executed: ${planState.completedSteps.length}/${plan.steps.length} steps completed`;
+      logger.agent('✅ Plan completed!', successMessage);
+      await page.clearHighlights();
+      
+      this.emit('task_completed', {
+        success: true,
+        message: successMessage,
+        steps: plan.steps.length,
+        mode: 'plan',
+        planState,
+      });
+
+      return { success: true, message: successMessage };
+
+    } catch (error) {
+      clearTimeout(timeoutId);
+      await page.clearHighlights();
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logger.error('Plan execution failed:', errorMessage);
+      this.emit('task_failed', { error: errorMessage, mode: 'plan' });
+      return { success: false, message: errorMessage };
+    }
+  }
+
+  /**
+   * Execute a single plan step
+   */
+  private async executePlanStep(
+    page: BrowserPage, 
+    step: PlanStep,
+    perceptionResult: PerceptionResult
+  ): Promise<ActionResult> {
+    const { action, params } = step;
+
+    // Map element IDs to actual indices
+    if (params.elementId) {
+      const elementId = params.elementId as string;
+      const element = perceptionResult.elements.find(e => e.id === elementId);
+      if (!element) {
+        return { success: false, message: `Element ${elementId} not found` };
+      }
+      // Map to index for existing action handlers
+      params.index = element.rect.y; // Use position for now, will need to map properly
+    }
+
+    // Reuse existing action execution logic
+    const mockAction: ActionOutput = {
+      thought: step.intent,
+      action: { name: action, params },
+    };
+
+    const mockContext: AgentContext = {
+      task: '',
+      tabId: page['tabId'],
+      page,
+      domTree: null,
+      perception: perceptionResult,
+      previousActions: [],
+      actionRecords: [],
+      stepCount: 0,
+      startTime: Date.now(),
+      abortController: new AbortController(),
+    };
+
+    // Build a minimal domTree for compatibility
+    mockContext.domTree = {
+      url: perceptionResult.summary.url,
+      title: perceptionResult.summary.title,
+      elements: perceptionResult.elements.map((el, idx) => ({
+        index: idx,
+        tagName: el.tag.toUpperCase(),
+        type: el.tag as any,
+        text: el.text,
+        xpath: '', // Would need to look up from perception
+        attributes: {
+          id: null,
+          class: null,
+          href: el.href || null,
+          type: el.type || null,
+          name: null,
+          value: null,
+          placeholder: el.placeholder || null,
+          role: el.role || null,
+        },
+        rect: el.rect,
+        isInViewport: true,
+      })),
+      timestamp: Date.now(),
+    };
+
+    return this.executeAction(mockContext, mockAction);
+  }
+
+  /**
+   * Think using compressed perception (Fast mode)
+   */
+  private async thinkFast(
+    context: AgentContext,
+    pageInfo: { url: string; title: string }
+  ): Promise<ActionOutput | null> {
+    // Use perception for token-efficient prompt
+    const perceptionText = perception.formatForPrompt(context.perception!);
+    
+    const userPrompt = createFastModePrompt(
+      context.task,
+      perceptionText,
+      context.previousActions,
+      context.extractedContent
+    );
+
+    const messages = [
+      new SystemMessage(FAST_MODE_SYSTEM_PROMPT),
+      new HumanMessage(userPrompt),
+    ];
+
+    try {
+      const response = await this.llm.invoke(messages);
+      const content = response.content as string;
+
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        console.error('No JSON found in response:', content);
+        return null;
+      }
+
+      return JSON.parse(jsonMatch[0]) as ActionOutput;
+    } catch (error) {
+      console.error('Failed to get action from LLM:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Original think method (kept for compatibility)
    */
   private async think(
     context: AgentContext,
@@ -210,15 +528,13 @@ export class Agent {
       const response = await this.llm.invoke(messages);
       const content = response.content as string;
 
-      // Parse JSON from response
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
         console.error('No JSON found in response:', content);
         return null;
       }
 
-      const parsed = JSON.parse(jsonMatch[0]) as ActionOutput;
-      return parsed;
+      return JSON.parse(jsonMatch[0]) as ActionOutput;
     } catch (error) {
       console.error('Failed to get action from LLM:', error);
       return null;

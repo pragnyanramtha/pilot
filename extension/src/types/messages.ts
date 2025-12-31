@@ -83,6 +83,7 @@ export interface Settings {
   timeoutMs: number; // Overall task timeout in milliseconds
   showHighlights: boolean;
   theme: 'light' | 'dark' | 'system';
+  mode: 'fast' | 'plan'; // Agent execution mode
 }
 
 // API key loaded from .env file via Vite (VITE_GROQ_API_KEY)
@@ -94,4 +95,5 @@ export const DEFAULT_SETTINGS: Settings = {
   timeoutMs: 300000, // 5 minutes default timeout
   showHighlights: true,
   theme: 'system',
+  mode: 'fast', // Default to fast ReAct mode
 };

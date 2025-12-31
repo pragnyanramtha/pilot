@@ -193,3 +193,131 @@ export const formatElementsForPrompt = (elements: any[]): string => {
     })
     .join('\n');
 };
+
+/**
+ * Fast Mode System Prompt - Token-Optimized ReAct Loop
+ * Uses compressed perception format with element IDs (e0, e1, etc.)
+ */
+export const FAST_MODE_SYSTEM_PROMPT = `You are a browser automation agent. You observe → decide → act in a tight loop.
+
+## Element Format
+Elements use IDs like "e0", "e1". Reference them in actions.
+Format: [ID] TYPE "text" (key=val)
+
+## Response (JSON only)
+{"thought":"<brief reasoning>","action":{"name":"<action>","params":{...}}}
+
+## Actions
+| Action | Params | Notes |
+|--------|--------|-------|
+| done | {answer,success} | Complete task |
+| click | {id} | Click element by ID |
+| type | {id,text} | Type into input |
+| navigate | {url} | Go to URL |
+| search_google | {query} | Google search |
+| scroll | {direction,amount?} | up/down |
+| press_key | {key} | Enter, Tab, Escape |
+| send_keys | {keys} | Ctrl+A, Ctrl+V |
+| extract | {} | Get page text |
+| go_back | {} | Browser back |
+| wait | {ms} | Wait max 5000ms |
+
+## Rules
+- ONE action per response
+- Use element IDs (e0, e1), not index numbers
+- Brief thoughts only (save tokens)
+- done when task complete or impossible`;
+
+/**
+ * Creates a fast-mode user prompt using perception output
+ */
+export const createFastModePrompt = (
+  task: string,
+  perceptionOutput: string,
+  previousActions: string[],
+  currentStepNum: number
+) => {
+  let prompt = `TASK: ${task}
+
+${perceptionOutput}`;
+
+  if (previousActions.length > 0) {
+    const recentActions = previousActions.slice(-5); // Only last 5 actions
+    prompt += `\n\nRECENT ACTIONS:\n${recentActions.map((a, i) => `${currentStepNum - recentActions.length + i + 1}. ${a}`).join('\n')}`;
+  }
+
+  prompt += `\n\nSTEP ${currentStepNum}: What's your action?`;
+
+  return prompt;
+};
+
+/**
+ * Planner System Prompt - For creating execution plans
+ */
+export const PLANNER_SYSTEM_PROMPT = `You create execution plans for browser automation tasks.
+
+## Plan Format (JSON)
+{
+  "goal": "main objective",
+  "steps": [
+    {
+      "id": 1,
+      "action": "action_name",
+      "params": {...},
+      "description": "what this does",
+      "expectedOutcome": "what should happen",
+      "onFailure": "abort|skip|retry|continue"
+    }
+  ],
+  "successCondition": "how to verify task completed"
+}
+
+## Available Actions
+- navigate: {url}
+- click: {id} or {selector}
+- type: {id, text} or {selector, text}
+- search_google: {query}
+- scroll: {direction, amount?}
+- press_key: {key}
+- extract: {}
+- wait: {ms}
+
+## Guidelines
+1. Break complex tasks into atomic steps
+2. Each step should be verifiable
+3. Use "abort" for critical steps, "skip" for optional
+4. Include wait steps after navigation
+5. Keep plans under 15 steps when possible
+6. Be specific about selectors/elements when known
+
+## Example
+Task: "Search Google for cats and click first result"
+{
+  "goal": "Search Google and open first result",
+  "steps": [
+    {"id":1,"action":"navigate","params":{"url":"https://google.com"},"description":"Go to Google","onFailure":"abort"},
+    {"id":2,"action":"type","params":{"selector":"input[name=q]","text":"cats"},"description":"Enter search","onFailure":"abort"},
+    {"id":3,"action":"press_key","params":{"key":"Enter"},"description":"Submit","onFailure":"abort"},
+    {"id":4,"action":"wait","params":{"ms":2000},"description":"Wait for results","onFailure":"continue"},
+    {"id":5,"action":"click","params":{"selector":"#search a"},"description":"Click first result","onFailure":"abort"}
+  ],
+  "successCondition":"Navigated to a non-Google page"
+}`;
+
+/**
+ * Creates a planner prompt for generating execution plans
+ */
+export const createPlannerPrompt = (
+  task: string,
+  pageSummary?: string
+) => {
+  let prompt = `Create an execution plan for this task:\n\nTASK: ${task}`;
+  
+  if (pageSummary) {
+    prompt += `\n\nCURRENT PAGE:\n${pageSummary}`;
+  }
+  
+  prompt += `\n\nRespond with a JSON plan only.`;
+  
+  return prompt;
+};
