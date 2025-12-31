@@ -3,22 +3,25 @@ import { clsx } from 'clsx';
 import { useBackgroundConnection } from './hooks';
 import { Header, ChatList, TaskInput, ProgressBar, SettingsPanel } from './components';
 
-export default function App() {
-  // Wrap the hook in error boundary
-  let hookResult;
-  try {
-    hookResult = useBackgroundConnection();
-  } catch (e) {
-    console.error('Hook error:', e);
-    return (
-      <div className="h-full flex items-center justify-center bg-white p-4">
-        <div className="text-center">
-          <h1 className="text-xl font-bold text-red-500 mb-2">Error</h1>
-          <p className="text-gray-600">{String(e)}</p>
-        </div>
+// Error fallback component
+function ErrorDisplay({ error }: { error: string }) {
+  return (
+    <div className="h-full flex items-center justify-center bg-white p-4">
+      <div className="text-center">
+        <h1 className="text-xl font-bold text-red-500 mb-2">Error</h1>
+        <p className="text-gray-600">{error}</p>
       </div>
-    );
-  }
+    </div>
+  );
+}
+
+export default function App() {
+  const [hookError, setHookError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+  
+  // Always call hook unconditionally
+  const hookResult = useBackgroundConnection();
 
   const {
     isConnected,
@@ -34,9 +37,6 @@ export default function App() {
     reconnect,
   } = hookResult;
 
-  const [showSettings, setShowSettings] = useState(false);
-  const [isDark, setIsDark] = useState(false);
-
   // Handle theme
   useEffect(() => {
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -49,6 +49,11 @@ export default function App() {
       document.documentElement.classList.remove('dark');
     }
   }, [settings.theme]);
+
+  // Show error if hook failed
+  if (hookError) {
+    return <ErrorDisplay error={hookError} />;
+  }
 
   const toggleTheme = () => {
     const newTheme = isDark ? 'light' : 'dark';

@@ -6,23 +6,21 @@
  */
 
 import { ChatGroq } from '@langchain/groq';
-import { HumanMessage, SystemMessage, AIMessage } from '@langchain/core/messages';
+import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { BrowserPage } from '../browser';
-import type { DomTreeResult, ActionResult, Settings, MessageType } from '../types';
+import type { DomTreeResult, ActionResult } from '../types';
 import { SYSTEM_PROMPT, FAST_MODE_SYSTEM_PROMPT, createUserPrompt, createFastModePrompt, formatElementsForPrompt } from './prompts';
 import type { ActionOutput } from './actions';
 import { logger } from '../utils';
-import { Perception, perception } from './perception';
+import { perception } from './perception';
 import { Planner, formatPlanForDisplay, estimatePlanDuration } from './planner';
 import type { 
   AgentMode, 
-  AgentState, 
   ExecutionPlan, 
   PlanStep, 
   PlanExecutionState,
   PerceptionResult,
   ActionRecord,
-  CompressedElement,
 } from './types';
 
 export interface AgentOptions {
@@ -564,9 +562,10 @@ export class Agent {
       case 'navigate':
         return page.navigate(params.url as string);
 
-      case 'search_google':
+      case 'search_google': {
         const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(params.query as string)}`;
         return page.navigate(searchUrl);
+      }
 
       case 'scroll':
         return page.scroll(
@@ -605,10 +604,11 @@ export class Agent {
       case 'focus_element':
         return page.focusElement(params.index as number, domTree!);
 
-      case 'wait':
+      case 'wait': {
         const waitDuration = Math.min(params.duration as number || 2000, 30000); // Cap at 30s
         await this.delay(waitDuration);
         return { success: true, message: `Waited ${waitDuration}ms` };
+      }
 
       case 'wait_for_element':
         return page.waitForElement(
@@ -625,12 +625,13 @@ export class Agent {
           params.idleTime as number || 500
         );
 
-      case 'extract_content':
+      case 'extract_content': {
         const extractResult = await page.extractContent();
         if (extractResult.success && extractResult.message) {
           context.extractedContent = extractResult.message;
         }
         return extractResult;
+      }
 
       case 'cache_content':
         // Store content in agent's memory for later use

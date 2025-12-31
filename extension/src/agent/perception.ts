@@ -274,7 +274,7 @@ export class Perception {
     };
 
     // Filter out ignored elements and invisible elements
-    let filtered = elements.filter(el => {
+    const filtered = elements.filter(el => {
       const tag = el.tagName.toLowerCase();
       if (IGNORED_TAGS.has(tag)) return false;
       if (!el.isInViewport) return false;
