@@ -13,8 +13,8 @@ vi.mock('@langchain/groq', () => ({
       content: JSON.stringify({
         goal: 'Test goal',
         steps: [
-          { id: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go to site', onFailure: 'abort' },
-          { id: 2, action: 'click', params: { id: 'e0' }, intent: 'Click button', onFailure: 'retry' },
+          { id: '1', action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go to site', onFailure: 'abort' },
+          { id: '2', action: 'click', params: { id: 'e0' }, intent: 'Click button', onFailure: 'retry' },
         ],
         successCondition: 'Page loaded',
       }),
@@ -28,7 +28,11 @@ describe('Planner', () => {
   const mockSummary: PageSummary = {
     url: 'https://example.com',
     title: 'Test Page',
-    type: 'other',
+    type: 'unknown',
+    description: 'A test page',
+    landmarks: [],
+    forms: [],
+    cachedAt: Date.now(),
   };
 
   const mockElements: CompressedElement[] = [
@@ -38,8 +42,6 @@ describe('Planner', () => {
       text: 'Submit',
       type: 'button',
       landmark: 'main',
-      attributes: {},
-      score: 1,
       rect: { x: 100, y: 100, width: 100, height: 40 },
     },
     {
@@ -48,8 +50,6 @@ describe('Planner', () => {
       text: '',
       type: 'input',
       landmark: 'main',
-      attributes: { type: 'text' },
-      score: 0.8,
       rect: { x: 100, y: 50, width: 200, height: 30 },
     },
   ];
@@ -71,12 +71,14 @@ describe('Planner', () => {
   describe('validatePlan', () => {
     it('should validate a correct plan', () => {
       const plan: ExecutionPlan = {
+        id: 'plan-1',
+        createdAt: Date.now(),
+        estimatedSteps: 2,
         goal: 'Test goal',
         steps: [
-          { id: 1, order: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go', onFailure: 'abort' },
-          { id: 2, order: 2, action: 'click', params: { elementId: 'e0' }, intent: 'Click', onFailure: 'retry' },
+          { id: '1', order: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go', onFailure: 'abort' },
+          { id: '2', order: 2, action: 'click', params: { elementId: 'e0' }, intent: 'Click', onFailure: 'retry' },
         ],
-        successCondition: 'Done',
       };
 
       const result = planner.validatePlan(plan, ['e0', 'e1']);
@@ -87,11 +89,13 @@ describe('Planner', () => {
 
     it('should detect invalid element references', () => {
       const plan: ExecutionPlan = {
+        id: 'plan-1',
+        createdAt: Date.now(),
+        estimatedSteps: 1,
         goal: 'Test goal',
         steps: [
-          { id: 1, order: 1, action: 'click', params: { elementId: 'e999' }, intent: 'Click', onFailure: 'abort' },
+          { id: '1', order: 1, action: 'click', params: { elementId: 'e999' }, intent: 'Click', onFailure: 'abort' },
         ],
-        successCondition: 'Done',
       };
 
       const result = planner.validatePlan(plan, ['e0', 'e1']);
@@ -102,11 +106,13 @@ describe('Planner', () => {
 
     it('should allow plans without element references', () => {
       const plan: ExecutionPlan = {
+        id: 'plan-1',
+        createdAt: Date.now(),
+        estimatedSteps: 1,
         goal: 'Test goal',
         steps: [
-          { id: 1, order: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go', onFailure: 'abort' },
+          { id: '1', order: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go', onFailure: 'abort' },
         ],
-        successCondition: 'Done',
       };
 
       const result = planner.validatePlan(plan, ['e0']);
@@ -119,13 +125,15 @@ describe('Planner', () => {
 describe('formatPlanForDisplay', () => {
   it('should format plan steps for UI display', () => {
     const plan: ExecutionPlan = {
+      id: 'plan-1',
+      createdAt: Date.now(),
+      estimatedSteps: 3,
       goal: 'Search Google',
       steps: [
-        { id: 1, order: 1, action: 'navigate', params: { url: 'https://google.com' }, intent: 'Go to Google', onFailure: 'abort' },
-        { id: 2, order: 2, action: 'type', params: { id: 'e0', text: 'test' }, intent: 'Enter search', onFailure: 'abort' },
-        { id: 3, order: 3, action: 'press_key', params: { key: 'Enter' }, intent: 'Submit', onFailure: 'abort' },
+        { id: '1', order: 1, action: 'navigate', params: { url: 'https://google.com' }, intent: 'Go to Google', onFailure: 'abort' },
+        { id: '2', order: 2, action: 'type', params: { id: 'e0', text: 'test' }, intent: 'Enter search', onFailure: 'abort' },
+        { id: '3', order: 3, action: 'press_key', params: { key: 'Enter' }, intent: 'Submit', onFailure: 'abort' },
       ],
-      successCondition: 'Results shown',
     };
 
     const display = formatPlanForDisplay(plan);
@@ -140,13 +148,15 @@ describe('formatPlanForDisplay', () => {
 describe('estimatePlanDuration', () => {
   it('should estimate duration based on step count', () => {
     const plan: ExecutionPlan = {
+      id: 'plan-1',
+      createdAt: Date.now(),
+      estimatedSteps: 3,
       goal: 'Test',
       steps: [
-        { id: 1, order: 1, action: 'navigate', params: {}, intent: 'Go', onFailure: 'abort' },
-        { id: 2, order: 2, action: 'click', params: {}, intent: 'Click', onFailure: 'abort' },
-        { id: 3, order: 3, action: 'wait', params: { ms: 5000 }, intent: 'Wait', onFailure: 'continue' },
+        { id: '1', order: 1, action: 'navigate', params: {}, intent: 'Go', onFailure: 'abort' },
+        { id: '2', order: 2, action: 'click', params: {}, intent: 'Click', onFailure: 'abort' },
+        { id: '3', order: 3, action: 'wait', params: { ms: 5000 }, intent: 'Wait', onFailure: 'continue' },
       ],
-      successCondition: 'Done',
     };
 
     const estimate = estimatePlanDuration(plan);
@@ -157,9 +167,11 @@ describe('estimatePlanDuration', () => {
 
   it('should return 0 for empty plan', () => {
     const plan: ExecutionPlan = {
+      id: 'plan-1',
+      createdAt: Date.now(),
+      estimatedSteps: 0,
       goal: 'Test',
       steps: [],
-      successCondition: 'Done',
     };
 
     expect(estimatePlanDuration(plan)).toBe(0);

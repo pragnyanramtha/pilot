@@ -47,7 +47,7 @@ export interface AgentEventData {
   success?: boolean;
   message?: string;
   steps?: number;
-  step?: number;
+  step?: number | PlanStep;
   maxSteps?: number;
   action?: string;
   params?: Record<string, unknown>;
@@ -472,13 +472,22 @@ export class Agent {
     };
 
     // Build a minimal domTree for compatibility
+    const mapTagToType = (tag: string): 'button' | 'link' | 'input' | 'select' | 'other' => {
+      const tagLower = tag.toLowerCase();
+      if (tagLower === 'button') return 'button';
+      if (tagLower === 'a') return 'link';
+      if (tagLower === 'input' || tagLower === 'textarea') return 'input';
+      if (tagLower === 'select') return 'select';
+      return 'other';
+    };
+
     mockContext.domTree = {
       url: perceptionResult.summary.url,
       title: perceptionResult.summary.title,
       elements: perceptionResult.elements.map((el, idx) => ({
         index: idx,
         tagName: el.tag.toUpperCase(),
-        type: el.tag as any,
+        type: mapTagToType(el.tag),
         text: el.text,
         xpath: '', // Would need to look up from perception
         attributes: {

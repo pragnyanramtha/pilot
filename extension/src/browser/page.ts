@@ -794,7 +794,13 @@ export class BrowserPage {
       });
 
       if (result) {
-        const optionsList = (result as any[]).map(o => `[${o.index}] ${o.text} (value: ${o.value})${o.selected ? ' ✓' : ''}`).join('\n');
+        interface DropdownOption {
+          index: number;
+          value: string;
+          text: string;
+          selected: boolean;
+        }
+        const optionsList = (result as DropdownOption[]).map(o => `[${o.index}] ${o.text} (value: ${o.value})${o.selected ? ' ✓' : ''}`).join('\n');
         return {
           success: true,
           message: `Dropdown options:\n${optionsList}`,

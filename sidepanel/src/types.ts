@@ -23,9 +23,26 @@ export enum MessageType {
   SETTINGS_UPDATED = 'settings_updated',
 }
 
+export interface MessagePayload {
+  step?: number;
+  maxSteps?: number;
+  message?: string;
+  error?: string;
+  task?: string;
+  tabId?: number;
+  mode?: string;
+  success?: boolean;
+  action?: string;
+  thought?: string;
+  result?: {
+    success: boolean;
+    message: string;
+  };
+}
+
 export interface Message {
   type: MessageType | string;
-  payload?: unknown;
+  payload?: MessagePayload;
   taskId?: string;
   timestamp?: number;
 }

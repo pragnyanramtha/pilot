@@ -2,7 +2,13 @@
  * Test setup file for Vitest
  */
 
-import { vi } from 'vitest';
+import { vi, beforeEach } from 'vitest';
+
+// Type definitions for Chrome storage callbacks
+type StorageGetCallback = (items: Record<string, unknown>) => void;
+type StorageSetCallback = () => void;
+type StorageRemoveCallback = () => void;
+type DebuggerCallback = (result?: object) => void;
 
 // Mock Chrome APIs
 const mockChrome = {
@@ -30,30 +36,30 @@ const mockChrome = {
       removeListener: vi.fn(),
     },
     sendMessage: vi.fn(),
-    lastError: null as chrome.runtime.LastError | null,
+    lastError: null as { message?: string } | null,
     id: 'test-extension-id',
   },
   storage: {
     local: {
-      get: vi.fn((keys, callback) => {
+      get: vi.fn((_keys: string | string[], callback?: StorageGetCallback) => {
         callback?.({});
         return Promise.resolve({});
       }),
-      set: vi.fn((items, callback) => {
+      set: vi.fn((_items: Record<string, unknown>, callback?: StorageSetCallback) => {
         callback?.();
         return Promise.resolve();
       }),
-      remove: vi.fn((keys, callback) => {
+      remove: vi.fn((_keys: string | string[], callback?: StorageRemoveCallback) => {
         callback?.();
         return Promise.resolve();
       }),
     },
     sync: {
-      get: vi.fn((keys, callback) => {
+      get: vi.fn((_keys: string | string[], callback?: StorageGetCallback) => {
         callback?.({});
         return Promise.resolve({});
       }),
-      set: vi.fn((items, callback) => {
+      set: vi.fn((_items: Record<string, unknown>, callback?: StorageSetCallback) => {
         callback?.();
         return Promise.resolve();
       }),
@@ -61,16 +67,16 @@ const mockChrome = {
   },
   tabs: {
     query: vi.fn(() => Promise.resolve([{ id: 1, url: 'https://example.com' }])),
-    get: vi.fn((tabId) => Promise.resolve({ id: tabId, url: 'https://example.com' })),
+    get: vi.fn((tabId: number) => Promise.resolve({ id: tabId, url: 'https://example.com' })),
     sendMessage: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
   },
   debugger: {
-    attach: vi.fn((target, version, callback) => callback?.()),
-    detach: vi.fn((target, callback) => callback?.()),
-    sendCommand: vi.fn((target, method, params, callback) => callback?.({})),
+    attach: vi.fn((_target: object, _version: string, callback?: DebuggerCallback) => callback?.()),
+    detach: vi.fn((_target: object, callback?: DebuggerCallback) => callback?.()),
+    sendCommand: vi.fn((_target: object, _method: string, _params?: object, callback?: DebuggerCallback) => callback?.({})),
     onEvent: {
       addListener: vi.fn(),
       removeListener: vi.fn(),

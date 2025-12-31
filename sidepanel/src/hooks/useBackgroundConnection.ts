@@ -89,8 +89,8 @@ export function useBackgroundConnection() {
         case 'step_started':
           setTaskState((prev) => ({
             ...prev,
-            currentStep: message.payload?.step || prev.currentStep,
-            maxSteps: message.payload?.maxSteps || prev.maxSteps,
+            currentStep: message.payload?.step ?? prev.currentStep,
+            maxSteps: message.payload?.maxSteps ?? prev.maxSteps,
           }));
           break;
 
@@ -116,7 +116,7 @@ export function useBackgroundConnection() {
           setMessages((prev) => [...prev, {
             id: `msg_${Date.now()}`,
             type: 'agent',
-            content: message.payload?.message || 'Task completed!',
+            content: message.payload?.message ?? 'Task completed!',
             timestamp,
           }]);
           break;
@@ -131,7 +131,7 @@ export function useBackgroundConnection() {
           setMessages((prev) => [...prev, {
             id: `msg_${Date.now()}`,
             type: 'agent',
-            content: message.payload?.error || message.payload?.message || 'Something went wrong. Please try again.',
+            content: message.payload?.error ?? message.payload?.message ?? 'Something went wrong. Please try again.',
             timestamp,
           }]);
           break;
