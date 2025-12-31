@@ -79,7 +79,7 @@ export class BrowserPage {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: this.tabId },
       func: (showHighlights: boolean) => {
-        // @ts-ignore - This runs in page context
+        // @ts-expect-error - This runs in page context
         return window.__groqAgent?.buildTree({ showHighlights });
       },
       args: [showHighlights],
@@ -95,7 +95,7 @@ export class BrowserPage {
     await chrome.scripting.executeScript({
       target: { tabId: this.tabId },
       func: () => {
-        // @ts-ignore
+        // @ts-expect-error - This runs in page context
         window.__groqAgent?.clearHighlights();
       },
     });
