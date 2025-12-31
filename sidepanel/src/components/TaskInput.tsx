@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { clsx } from 'clsx';
-import { Send, Square, Loader2 } from 'lucide-react';
+import { Send, Square } from 'lucide-react';
 
 interface TaskInputProps {
   onSubmit: (task: string) => void;

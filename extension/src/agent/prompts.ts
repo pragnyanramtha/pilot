@@ -175,14 +175,26 @@ Then output your JSON response with "thought" and "action".`;
   return prompt;
 };
 
-export const formatElementsForPrompt = (elements: any[]): string => {
+export interface FormattableElement {
+  index: number;
+  type: string;
+  text: string;
+  attributes: {
+    id?: string | null;
+    href?: string | null;
+    type?: string | null;
+    placeholder?: string | null;
+  };
+}
+
+export const formatElementsForPrompt = (elements: FormattableElement[]): string => {
   if (elements.length === 0) {
     return 'No interactive elements found on page.';
   }
 
   return elements
     .map((el) => {
-      const attrs = [];
+      const attrs: string[] = [];
       if (el.attributes.id) attrs.push(`id="${el.attributes.id}"`);
       if (el.attributes.href) attrs.push(`href="${el.attributes.href}"`);
       if (el.attributes.type) attrs.push(`type="${el.attributes.type}"`);

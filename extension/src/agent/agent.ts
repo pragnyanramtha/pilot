@@ -23,12 +23,53 @@ import type {
   ActionRecord,
 } from './types';
 
+export type AgentEventType = 
+  | 'task_started'
+  | 'task_completed'
+  | 'task_failed'
+  | 'step_started'
+  | 'step_completed'
+  | 'action_started'
+  | 'action_completed'
+  | 'agent_thinking'
+  | 'planning_started'
+  | 'plan_created'
+  | 'plan_step_started'
+  | 'plan_step_completed'
+  | 'plan_step_failed'
+  | 'plan_step_skipped';
+
+export interface AgentEventData {
+  task?: string;
+  tabId?: number;
+  mode?: AgentMode;
+  timeoutMs?: number;
+  success?: boolean;
+  message?: string;
+  steps?: number;
+  step?: number;
+  maxSteps?: number;
+  action?: string;
+  params?: Record<string, unknown>;
+  result?: ActionResult;
+  thought?: string;
+  error?: string;
+  pageType?: string;
+  elementCount?: number;
+  plan?: ExecutionPlan;
+  displayText?: string;
+  estimatedTimeMs?: number;
+  stepCount?: number;
+  planState?: PlanExecutionState;
+  reason?: string;
+}
+
 export interface AgentOptions {
   maxSteps: number;
   timeoutMs: number;
   showHighlights: boolean;
   mode: AgentMode;
-  onEvent: (type: string, data: any) => void;
+  onEvent: (type: AgentEventType, data: AgentEventData) => void;
 }
 
 export interface AgentContext {
@@ -660,7 +701,7 @@ export class Agent {
   /**
    * Emit event to the UI
    */
-  private emit(type: string, data: any) {
+  private emit(type: AgentEventType, data: AgentEventData) {
     this.options.onEvent(type, data);
   }
 

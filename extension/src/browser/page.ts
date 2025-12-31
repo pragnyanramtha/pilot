@@ -663,7 +663,7 @@ export class BrowserPage {
 
       await chrome.scripting.executeScript({
         target: { tabId: this.tabId },
-        func: (key: string, modifiers: any) => {
+        func: (key: string, modifiers: { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }) => {
           const activeElement = document.activeElement || document.body;
           
           const event = new KeyboardEvent('keydown', {

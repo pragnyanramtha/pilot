@@ -25,7 +25,7 @@ export enum MessageType {
 
 export interface Message {
   type: MessageType | string;
-  payload?: any;
+  payload?: unknown;
   taskId?: string;
   timestamp?: number;
 }
@@ -66,3 +66,5 @@ export interface TaskState {
   maxSteps: number;
   taskId: string | null;
 }
+
+

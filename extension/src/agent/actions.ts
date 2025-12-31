@@ -9,7 +9,7 @@ import { z } from 'zod';
 export interface ActionSchema {
   name: string;
   description: string;
-  schema: z.ZodObject<any>;
+  schema: z.ZodObject<z.ZodRawShape>;
   hasIndex?: boolean; // Whether action requires element index
 }
 
@@ -322,7 +322,7 @@ export const createActionOutputSchema = () => {
         'switch_tab',
         'close_tab',
       ]).describe('The action to perform'),
-      params: z.record(z.any()).describe('Parameters for the action'),
+      params: z.record(z.unknown()).describe('Parameters for the action'),
     }),
   });
 };
