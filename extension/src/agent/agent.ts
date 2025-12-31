@@ -9,7 +9,7 @@ import { ChatGroq } from '@langchain/groq';
 import { HumanMessage, SystemMessage, AIMessage } from '@langchain/core/messages';
 import { BrowserPage } from '../browser';
 import type { DomTreeResult, ActionResult, Settings, MessageType } from '../types';
-import { SYSTEM_PROMPT, FAST_MODE_SYSTEM_PROMPT, createUserPrompt, createFastModePrompt } from './prompts';
+import { SYSTEM_PROMPT, FAST_MODE_SYSTEM_PROMPT, createUserPrompt, createFastModePrompt, formatElementsForPrompt } from './prompts';
 import type { ActionOutput } from './actions';
 import { logger } from '../utils';
 import { Perception, perception } from './perception';
@@ -245,7 +245,7 @@ export class Agent {
       // PHASE 1: Get initial perception
       logger.browser('Building initial perception...');
       const domTree = await page.buildDomTree(this.options.showHighlights);
-      const perceptionResult = await perception.perceive(domTree, task);
+      let perceptionResult = await perception.perceive(domTree, task);
       
       this.emit('planning_started', { 
         pageType: perceptionResult.summary.type,
@@ -313,7 +313,7 @@ export class Agent {
           const conditionMet = await this.planner.checkCondition(
             step.condition,
             pageInfo.url,
-            context.extractedContent || '',
+            '',
             currentPerception.elements.map(e => e.id)
           );
 
@@ -417,7 +417,7 @@ export class Agent {
     // Reuse existing action execution logic
     const mockAction: ActionOutput = {
       thought: step.intent,
-      action: { name: action, params },
+      action: { name: action as ActionOutput['action']['name'], params },
     };
 
     const mockContext: AgentContext = {
@@ -476,7 +476,7 @@ export class Agent {
       context.task,
       perceptionText,
       context.previousActions,
-      context.extractedContent
+      context.stepCount
     );
 
     const messages = [

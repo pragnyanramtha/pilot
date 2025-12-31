@@ -111,12 +111,13 @@ async function handleNewTask(message: Message) {
     return;
   }
 
-  // Create agent
-  logger.agent('Creating agent with model:', settings.modelName);
+  // Create agent with mode setting
+  logger.agent('Creating agent with model:', settings.modelName, 'mode:', settings.mode || 'fast');
   currentAgent = new Agent(settings.groqApiKey, settings.modelName, {
     maxSteps: settings.maxSteps,
     timeoutMs: settings.timeoutMs || 300000, // Default 5 min timeout
     showHighlights: settings.showHighlights,
+    mode: settings.mode || 'fast', // Use fast mode by default
     onEvent: (type, data) => {
       // Forward events to side panel
       sendToSidePanel({
