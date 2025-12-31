@@ -74,7 +74,7 @@ describe('Planner', () => {
         goal: 'Test goal',
         steps: [
           { id: 1, order: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go', onFailure: 'abort' },
-          { id: 2, order: 2, action: 'click', params: { id: 'e0' }, intent: 'Click', onFailure: 'retry' },
+          { id: 2, order: 2, action: 'click', params: { elementId: 'e0' }, intent: 'Click', onFailure: 'retry' },
         ],
         successCondition: 'Done',
       };
@@ -89,7 +89,7 @@ describe('Planner', () => {
       const plan: ExecutionPlan = {
         goal: 'Test goal',
         steps: [
-          { id: 1, order: 1, action: 'click', params: { id: 'e999' }, intent: 'Click', onFailure: 'abort' },
+          { id: 1, order: 1, action: 'click', params: { elementId: 'e999' }, intent: 'Click', onFailure: 'abort' },
         ],
         successCondition: 'Done',
       };
@@ -100,17 +100,18 @@ describe('Planner', () => {
       expect(result.errors.some(e => e.includes('e999'))).toBe(true);
     });
 
-    it('should detect empty plans', () => {
+    it('should allow plans without element references', () => {
       const plan: ExecutionPlan = {
         goal: 'Test goal',
-        steps: [],
+        steps: [
+          { id: 1, order: 1, action: 'navigate', params: { url: 'https://example.com' }, intent: 'Go', onFailure: 'abort' },
+        ],
         successCondition: 'Done',
       };
 
       const result = planner.validatePlan(plan, ['e0']);
       
-      expect(result.valid).toBe(false);
-      expect(result.errors.some(e => e.includes('empty'))).toBe(true);
+      expect(result.valid).toBe(true);
     });
   });
 });

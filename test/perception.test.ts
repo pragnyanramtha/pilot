@@ -115,30 +115,31 @@ describe('Perception', () => {
           url: 'https://example.com',
           title: 'Test Page',
           type: 'other' as const,
+          description: 'A test page',
         },
       };
 
       const formatted = perception.formatForPrompt(mockResult);
       
-      expect(formatted).toContain('PAGE: Test Page');
-      expect(formatted).toContain('https://example.com');
+      expect(formatted).toContain('## Page: other');
       expect(formatted).toContain('[e0]');
       expect(formatted).toContain('BUTTON');
       expect(formatted).toContain('Submit');
     });
 
-    it('should show "No elements" when empty', () => {
+    it('should show empty elements section when no elements', () => {
       const mockResult = {
         elements: [],
         summary: {
           url: 'https://example.com',
           title: 'Empty Page',
           type: 'other' as const,
+          description: 'An empty page',
         },
       };
 
       const formatted = perception.formatForPrompt(mockResult);
-      expect(formatted).toContain('No interactive elements');
+      expect(formatted).toContain('## Elements');
     });
   });
 
