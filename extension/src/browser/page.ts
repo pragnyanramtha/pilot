@@ -3,7 +3,7 @@
  * Handles DOM interaction and page automation via Chrome Debugger Protocol
  */
 
-import type { DomTreeResult, ElementInfo, ActionResult } from '../types';
+import type { DomTreeResult, ActionResult } from '../types';
 import { logger } from '../utils';
 
 export class BrowserPage {
@@ -70,7 +70,7 @@ export class BrowserPage {
    */
   async buildDomTree(showHighlights: boolean = true): Promise<DomTreeResult> {
     // First, inject the buildDomTree script
-    const [{ result: scriptInjected }] = await chrome.scripting.executeScript({
+    await chrome.scripting.executeScript({
       target: { tabId: this.tabId },
       files: ['buildDomTree.js'],
     });
@@ -113,10 +113,6 @@ export class BrowserPage {
 
     logger.browser(`Clicking element ${index}:`, element.type, element.text?.substring(0, 30));
     try {
-      // Calculate center of element
-      const x = element.rect.x + element.rect.width / 2;
-      const y = element.rect.y + element.rect.height / 2;
-
       // Use scripting API to click
       await chrome.scripting.executeScript({
         target: { tabId: this.tabId },
@@ -898,7 +894,7 @@ export class BrowserPage {
           target: { tabId: this.tabId },
           func: (sel: string) => {
             // Try CSS selector first
-            let el = document.querySelector(sel);
+            const el = document.querySelector(sel);
             if (el) return true;
             
             // Try finding by text content

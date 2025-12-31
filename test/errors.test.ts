@@ -8,8 +8,6 @@ import {
   ConnectionError,
   TimeoutError,
   ActionError,
-  LLMError,
-  DOMError,
   withErrorHandling,
   withRetry,
   withTimeout,

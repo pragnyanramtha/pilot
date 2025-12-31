@@ -93,7 +93,7 @@ const mockChrome = {
 };
 
 // Assign mock to global
-(globalThis as any).chrome = mockChrome;
+(globalThis as unknown as { chrome: typeof mockChrome }).chrome = mockChrome;
 
 // Mock console methods for cleaner test output
 vi.spyOn(console, 'log').mockImplementation(() => {});

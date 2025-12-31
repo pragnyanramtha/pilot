@@ -230,7 +230,6 @@ export class Agent {
     logger.agent('📋 Starting PLAN mode:', task.substring(0, 80));
     const page = new BrowserPage(tabId);
     const abortController = new AbortController();
-    const startTime = Date.now();
 
     const timeoutId = setTimeout(() => {
       logger.warn(`⏰ Task timeout reached (${this.options.timeoutMs}ms)`);
@@ -465,7 +464,7 @@ export class Agent {
    */
   private async thinkFast(
     context: AgentContext,
-    pageInfo: { url: string; title: string }
+    _pageInfo: { url: string; title: string }
   ): Promise<ActionOutput | null> {
     // Use perception for token-efficient prompt
     const perceptionText = perception.formatForPrompt(context.perception!);
