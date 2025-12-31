@@ -32,6 +32,12 @@ export interface DomTreeResult {
   title: string;
   elements: ElementInfo[];
   timestamp: number;
+  viewport?: {
+    width: number;
+    height: number;
+    scrollY: number;
+    scrollHeight: number;
+  };
 }
 
 export interface PageState {

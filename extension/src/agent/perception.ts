@@ -85,10 +85,10 @@ export class Perception {
       elements,
       elementMap,
       viewport: {
-        width: window?.innerWidth || 1920,
-        height: window?.innerHeight || 1080,
-        scrollY: 0,  // Will be updated from page
-        scrollHeight: 0,
+        width: domTree.viewport?.width ?? 1920,
+        height: domTree.viewport?.height ?? 1080,
+        scrollY: domTree.viewport?.scrollY ?? 0,
+        scrollHeight: domTree.viewport?.scrollHeight ?? 0,
       },
       tokenEstimate,
     };
