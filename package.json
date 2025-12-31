@@ -1,0 +1,26 @@
+{
+  "name": "groq-browser-agent",
+  "version": "1.0.0",
+  "description": "AI-powered browser automation Chrome extension using Groq API",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently \"pnpm run dev:extension\" \"pnpm run dev:sidepanel\"",
+    "dev:extension": "cd extension && pnpm run dev",
+    "dev:sidepanel": "cd sidepanel && pnpm run dev",
+    "build": "pnpm run build:sidepanel && pnpm run build:extension",
+    "build:extension": "cd extension && pnpm run build",
+    "build:sidepanel": "cd sidepanel && pnpm run build"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "index.js",
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}
