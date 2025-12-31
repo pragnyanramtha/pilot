@@ -4,8 +4,6 @@ import { useBackgroundConnection } from './hooks';
 import { Header, ChatList, TaskInput, ProgressBar, SettingsPanel } from './components';
 
 export default function App() {
-  const [error, setError] = useState<string | null>(null);
-  
   // Wrap the hook in error boundary
   let hookResult;
   try {
@@ -24,6 +22,8 @@ export default function App() {
 
   const {
     isConnected,
+    isReconnecting,
+    connectionError,
     settings,
     messages,
     taskState,
@@ -31,6 +31,7 @@ export default function App() {
     cancelTask,
     saveSettings,
     clearMessages,
+    reconnect,
   } = hookResult;
 
   const [showSettings, setShowSettings] = useState(false);
@@ -81,6 +82,36 @@ export default function App() {
         isRunning={taskState.isRunning}
       />
 
+      {/* Connection status banner */}
+      {(isReconnecting || connectionError) && (
+        <div className={clsx(
+          'mx-4 mt-3 p-3 rounded-xl border',
+          isReconnecting 
+            ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800'
+            : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
+        )}>
+          <div className="flex items-center justify-between">
+            <p className={clsx(
+              'text-sm',
+              isReconnecting 
+                ? 'text-blue-800 dark:text-blue-200'
+                : 'text-red-800 dark:text-red-200'
+            )}>
+              {isReconnecting ? '🔄 ' : '⚠️ '}
+              {connectionError?.message || 'Reconnecting...'}
+            </p>
+            {!isReconnecting && connectionError && (
+              <button
+                onClick={reconnect}
+                className="text-sm font-medium text-red-600 dark:text-red-400 hover:underline"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* API Key warning */}
       {!hasApiKey && (
         <div className="mx-4 mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
@@ -105,7 +136,7 @@ export default function App() {
         onSubmit={sendTask}
         onCancel={cancelTask}
         isRunning={taskState.isRunning}
-        disabled={!hasApiKey}
+        disabled={!hasApiKey || !isConnected}
       />
 
       {/* Settings modal */}
