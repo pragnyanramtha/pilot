@@ -146,7 +146,6 @@ export class Agent {
       stepCount: 0,
       startTime,
       abortController,
-      extractedContent: undefined,
     };
 
     try {
@@ -188,20 +187,31 @@ export class Agent {
         const action = await this.thinkFast(context, pageInfo);
         logger.timeEnd('LLM response');
 
-        if (!action) {
-          logger.error('Failed to get action from LLM');
-          throw new Error('Failed to get action from AI');
+        if (!action || !action.action || !action.action.name) {
+          logger.error('Failed to get valid action from LLM');
+          // Try to continue with next step instead of failing immediately
+          if (step < this.options.maxSteps - 1) {
+            logger.warn('Retrying on next step...');
+            context.previousActions.push('AI response was invalid, retrying...');
+            await this.delay(1000);
+            continue;
+          }
+          throw new Error('AI failed to provide a valid response. Please try again or rephrase your task.');
         }
 
-        logger.agent('💭 Thought:', action.thought.substring(0, 100));
-        logger.action(`Action: ${action.action.name}`, action.action.params);
-        this.emit('agent_thinking', { thought: action.thought });
+        const thought = action.thought || 'Processing...';
+        const actionName = action.action.name;
+        const actionParams = action.action.params || {};
+
+        logger.agent('💭 Thought:', thought.substring(0, 100));
+        logger.action(`Action: ${actionName}`, actionParams);
+        this.emit('agent_thinking', { thought });
 
         // Check if done
-        if (action.action.name === 'done') {
+        if (actionName === 'done') {
           clearTimeout(timeoutId);
           logger.agent('✅ Task completed!');
-          const answer = action.action.params.answer as string;
+          const answer = (actionParams['answer'] as string) || 'Task completed';
           logger.info('Answer:', answer.substring(0, 150));
           await page.clearHighlights();
           this.emit('task_completed', {
@@ -214,30 +224,40 @@ export class Agent {
         }
 
         // ACT: Execute action
-        logger.action(`⚡ Executing: ${action.action.name}`);
+        logger.action(`⚡ Executing: ${actionName}`);
         const actionStart = Date.now();
-        const result = await this.executeAction(context, action);
+        
+        let result: ActionResult;
+        try {
+          result = await this.executeAction(context, action);
+        } catch (execError) {
+          const execErrorMsg = execError instanceof Error ? execError.message : String(execError);
+          logger.error(`Action execution error: ${execErrorMsg}`);
+          result = { success: false, message: `Action failed: ${execErrorMsg}` };
+        }
+        
         const actionDuration = Date.now() - actionStart;
         
-        logger.action(`Result: ${result.success ? '✅' : '❌'}`, result.message.substring(0, 80));
+        const resultMessage = result.message || (result.success ? 'Success' : 'Failed');
+        logger.action(`Result: ${result.success ? '✅' : '❌'}`, resultMessage.substring(0, 80));
         
         // Record action
         const record: ActionRecord = {
           stepNumber: step + 1,
           timestamp: Date.now(),
-          action: action.action.name,
-          params: action.action.params as Record<string, unknown>,
-          intent: action.thought,
+          action: actionName,
+          params: actionParams as Record<string, unknown>,
+          intent: thought,
           result: result.success ? 'success' : 'failed',
-          message: result.message,
+          message: resultMessage,
           durationMs: actionDuration,
         };
         context.actionRecords.push(record);
         context.previousActions.push(
-          `${action.action.name}: ${action.thought} → ${result.success ? 'Success' : 'Failed'}: ${result.message}`
+          `${actionName}: ${thought} → ${result.success ? 'Success' : 'Failed'}: ${resultMessage}`
         );
 
-        this.emit('action_completed', { action: action.action.name, result, step: step + 1 });
+        this.emit('action_completed', { action: actionName, result, step: step + 1 });
 
         await this.delay(500);
       }
@@ -442,14 +462,14 @@ export class Agent {
     const { action, params } = step;
 
     // Map element IDs to actual indices
-    if (params.elementId) {
-      const elementId = params.elementId as string;
+    if (params['elementId']) {
+      const elementId = params['elementId'] as string;
       const element = perceptionResult.elements.find(e => e.id === elementId);
       if (!element) {
         return { success: false, message: `Element ${elementId} not found` };
       }
       // Map to index for existing action handlers
-      params.index = element.rect.y; // Use position for now, will need to map properly
+      params['index'] = element.rect.y; // Use position for now, will need to map properly
     }
 
     // Reuse existing action execution logic
@@ -535,15 +555,47 @@ export class Agent {
       const response = await this.llm.invoke(messages);
       const content = response.content as string;
 
-      const jsonMatch = content.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        console.error('No JSON found in response:', content);
+      if (!content || typeof content !== 'string') {
+        logger.error('Empty or invalid response from LLM');
         return null;
       }
 
-      return JSON.parse(jsonMatch[0]) as ActionOutput;
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        logger.error('No JSON found in response:', content.substring(0, 200));
+        return null;
+      }
+
+      const parsed = JSON.parse(jsonMatch[0]) as ActionOutput;
+      
+      // Validate the parsed action has required fields
+      if (!parsed || !parsed.action || !parsed.action.name) {
+        logger.error('Invalid action structure in LLM response:', parsed);
+        return null;
+      }
+
+      // Ensure params exists
+      if (!parsed.action.params) {
+        parsed.action.params = {};
+      }
+
+      // Ensure thought exists
+      if (!parsed.thought) {
+        parsed.thought = 'Processing...';
+      }
+
+      return parsed;
     } catch (error) {
-      console.error('Failed to get action from LLM:', error);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logger.error('Failed to get action from LLM:', errorMessage);
+      
+      // Check for specific error types
+      if (errorMessage.includes('rate limit') || errorMessage.includes('429')) {
+        logger.warn('Rate limit hit, may need to wait');
+      } else if (errorMessage.includes('API key') || errorMessage.includes('401')) {
+        logger.error('API key issue detected');
+      }
+      
       return null;
     }
   }
@@ -589,121 +641,241 @@ export class Agent {
   }
 
   /**
+   * Resolve element index from perception ID to actual DOM index
+   * The LLM uses indices like 0, 1, 2 which correspond to e0, e1, e2 in perception
+   * We need to map these to the actual DOM tree indices
+   */
+  private resolveElementIndex(perceptionIndex: number, context: AgentContext): number | null {
+    if (!context.perception) {
+      return perceptionIndex; // Fallback to direct index if no perception
+    }
+
+    const elementId = `e${perceptionIndex}`;
+    const selector = context.perception.elementMap.byId.get(elementId);
+    
+    if (selector) {
+      return selector.index;
+    }
+
+    // If not found in map, try direct index as fallback
+    logger.warn(`Element ${elementId} not found in perception map, using direct index`);
+    return perceptionIndex;
+  }
+
+  /**
    * Execute a browser action
    */
   private async executeAction(context: AgentContext, action: ActionOutput): Promise<ActionResult> {
     const { name, params } = action.action;
     const { page, domTree } = context;
 
-    this.emit('action_started', { action: name, params });
+    // Validate action has required fields
+    if (!name) {
+      return { success: false, message: 'Invalid action: missing action name' };
+    }
 
-    switch (name) {
-      case 'click_element':
-        return page.clickElement(params.index as number, domTree!);
+    const safeParams = params || {};
 
-      case 'input_text':
-        return page.inputText(
-          params.index as number,
-          params.text as string,
-          domTree!
-        );
+    this.emit('action_started', { action: name, params: safeParams });
 
-      case 'navigate':
-        return page.navigate(params.url as string);
-
-      case 'search_google': {
-        const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(params.query as string)}`;
-        return page.navigate(searchUrl);
-      }
-
-      case 'scroll':
-        return page.scroll(
-          params.direction as 'up' | 'down',
-          params.amount as number
-        );
-
-      case 'scroll_to_text':
-        return page.scrollToText(params.text as string);
-
-      case 'scroll_to_percent':
-        return page.scrollToPercent(params.percent as number);
-
-      case 'go_back':
-        return page.goBack();
-
-      case 'press_key':
-        return page.pressKey(params.key as string);
-
-      case 'send_keys':
-        return page.sendKeys(params.keys as string);
-
-      case 'select_option':
-        return page.selectOption(
-          params.index as number,
-          params.value as string,
-          domTree!
-        );
-
-      case 'get_dropdown_options':
-        return page.getDropdownOptions(params.index as number, domTree!);
-
-      case 'hover_element':
-        return page.hoverElement(params.index as number, domTree!);
-
-      case 'focus_element':
-        return page.focusElement(params.index as number, domTree!);
-
-      case 'wait': {
-        const waitDuration = Math.min(params.duration as number || 2000, 30000); // Cap at 30s
-        await this.delay(waitDuration);
-        return { success: true, message: `Waited ${waitDuration}ms` };
-      }
-
-      case 'wait_for_element':
-        return page.waitForElement(
-          params.selector as string,
-          params.timeout as number || 10000
-        );
-
-      case 'wait_for_navigation':
-        return page.waitForNavigation(params.timeout as number || 10000);
-
-      case 'wait_for_network_idle':
-        return page.waitForNetworkIdle(
-          params.timeout as number || 10000,
-          params.idleTime as number || 500
-        );
-
-      case 'extract_content': {
-        const extractResult = await page.extractContent();
-        if (extractResult.success && extractResult.message) {
-          context.extractedContent = extractResult.message;
+    try {
+      switch (name) {
+        case 'click_element': {
+          const perceptionIndex = safeParams['index'] as number;
+          if (typeof perceptionIndex !== 'number' || !domTree) {
+            return { success: false, message: 'Invalid click: missing element index or DOM tree' };
+          }
+          const domIndex = this.resolveElementIndex(perceptionIndex, context);
+          if (domIndex === null) {
+            return { success: false, message: `Element e${perceptionIndex} not found` };
+          }
+          return page.clickElement(domIndex, domTree);
         }
-        return extractResult;
-      }
 
-      case 'cache_content':
-        // Store content in agent's memory for later use
-        if (!context.cachedContent) {
-          context.cachedContent = {};
+        case 'input_text': {
+          const perceptionIndex = safeParams['index'] as number;
+          const text = safeParams['text'] as string;
+          if (typeof perceptionIndex !== 'number' || typeof text !== 'string' || !domTree) {
+            return { success: false, message: 'Invalid input: missing index, text, or DOM tree' };
+          }
+          const domIndex = this.resolveElementIndex(perceptionIndex, context);
+          if (domIndex === null) {
+            return { success: false, message: `Element e${perceptionIndex} not found` };
+          }
+          return page.inputText(domIndex, text, domTree);
         }
-        context.cachedContent[params.key as string] = params.content as string;
-        return { 
-          success: true, 
-          message: `Cached content under key: ${params.key}` 
-        };
 
-      case 'open_tab':
-        return page.openTab(params.url as string);
+        case 'navigate': {
+          const url = safeParams['url'] as string;
+          if (!url) {
+            return { success: false, message: 'Invalid navigate: missing URL' };
+          }
+          return page.navigate(url);
+        }
 
-      case 'switch_tab':
-        return page.switchTab(params.tabIndex as number);
+        case 'search_google': {
+          const query = safeParams['query'] as string;
+          if (!query) {
+            return { success: false, message: 'Invalid search: missing query' };
+          }
+          const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+          return page.navigate(searchUrl);
+        }
 
-      case 'close_tab':
-        return page.closeTab();
+        case 'scroll':
+          return page.scroll(
+            (safeParams['direction'] as 'up' | 'down') || 'down',
+            (safeParams['amount'] as number) || 500
+          );
 
-      default:
-        return { success: false, message: `Unknown action: ${name}` };
+        case 'scroll_to_text': {
+          const text = safeParams['text'] as string;
+          if (!text) {
+            return { success: false, message: 'Invalid scroll_to_text: missing text' };
+          }
+          return page.scrollToText(text);
+        }
+
+        case 'scroll_to_percent':
+          return page.scrollToPercent((safeParams['percent'] as number) || 50);
+
+        case 'go_back':
+          return page.goBack();
+
+        case 'press_key': {
+          const key = safeParams['key'] as string;
+          if (!key) {
+            return { success: false, message: 'Invalid press_key: missing key' };
+          }
+          return page.pressKey(key);
+        }
+
+        case 'send_keys': {
+          const keys = safeParams['keys'] as string;
+          if (!keys) {
+            return { success: false, message: 'Invalid send_keys: missing keys' };
+          }
+          return page.sendKeys(keys);
+        }
+
+        case 'select_option': {
+          const perceptionIndex = safeParams['index'] as number;
+          const value = safeParams['value'] as string;
+          if (typeof perceptionIndex !== 'number' || !value || !domTree) {
+            return { success: false, message: 'Invalid select: missing index, value, or DOM tree' };
+          }
+          const domIndex = this.resolveElementIndex(perceptionIndex, context);
+          if (domIndex === null) {
+            return { success: false, message: `Element e${perceptionIndex} not found` };
+          }
+          return page.selectOption(domIndex, value, domTree);
+        }
+
+        case 'get_dropdown_options': {
+          const perceptionIndex = safeParams['index'] as number;
+          if (typeof perceptionIndex !== 'number' || !domTree) {
+            return { success: false, message: 'Invalid get_dropdown_options: missing index or DOM tree' };
+          }
+          const domIndex = this.resolveElementIndex(perceptionIndex, context);
+          if (domIndex === null) {
+            return { success: false, message: `Element e${perceptionIndex} not found` };
+          }
+          return page.getDropdownOptions(domIndex, domTree);
+        }
+
+        case 'hover_element': {
+          const perceptionIndex = safeParams['index'] as number;
+          if (typeof perceptionIndex !== 'number' || !domTree) {
+            return { success: false, message: 'Invalid hover: missing index or DOM tree' };
+          }
+          const domIndex = this.resolveElementIndex(perceptionIndex, context);
+          if (domIndex === null) {
+            return { success: false, message: `Element e${perceptionIndex} not found` };
+          }
+          return page.hoverElement(domIndex, domTree);
+        }
+
+        case 'focus_element': {
+          const perceptionIndex = safeParams['index'] as number;
+          if (typeof perceptionIndex !== 'number' || !domTree) {
+            return { success: false, message: 'Invalid focus: missing index or DOM tree' };
+          }
+          const domIndex = this.resolveElementIndex(perceptionIndex, context);
+          if (domIndex === null) {
+            return { success: false, message: `Element e${perceptionIndex} not found` };
+          }
+          return page.focusElement(domIndex, domTree);
+        }
+
+        case 'wait': {
+          const waitDuration = Math.min((safeParams['duration'] as number) || 2000, 30000);
+          await this.delay(waitDuration);
+          return { success: true, message: `Waited ${waitDuration}ms` };
+        }
+
+        case 'wait_for_element':
+          return page.waitForElement(
+            (safeParams['selector'] as string) || '',
+            (safeParams['timeout'] as number) || 10000
+          );
+
+        case 'wait_for_navigation':
+          return page.waitForNavigation((safeParams['timeout'] as number) || 10000);
+
+        case 'wait_for_network_idle':
+          return page.waitForNetworkIdle(
+            (safeParams['timeout'] as number) || 10000,
+            (safeParams['idleTime'] as number) || 500
+          );
+
+        case 'extract_content': {
+          const extractResult = await page.extractContent();
+          if (extractResult.success && extractResult.message) {
+            context.extractedContent = extractResult.message;
+          }
+          return extractResult;
+        }
+
+        case 'cache_content':
+          if (!context.cachedContent) {
+            context.cachedContent = {};
+          }
+          context.cachedContent[(safeParams['key'] as string) || 'default'] = (safeParams['content'] as string) || '';
+          return { 
+            success: true, 
+            message: `Cached content under key: ${safeParams['key'] || 'default'}` 
+          };
+
+        case 'open_tab': {
+          const url = safeParams['url'] as string;
+          if (!url) {
+            return { success: false, message: 'Invalid open_tab: missing URL' };
+          }
+          return page.openTab(url);
+        }
+
+        case 'switch_tab': {
+          const tabIndex = safeParams['tabIndex'] as number;
+          if (typeof tabIndex !== 'number') {
+            return { success: false, message: 'Invalid switch_tab: missing tab index' };
+          }
+          return page.switchTab(tabIndex);
+        }
+
+        case 'close_tab':
+          return page.closeTab();
+
+        case 'done':
+          // This should be handled before executeAction is called
+          return { success: true, message: (safeParams['answer'] as string) || 'Task completed' };
+
+        default:
+          return { success: false, message: `Unknown action: ${name}` };
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logger.error(`Action ${name} threw error:`, errorMessage);
+      return { success: false, message: `Action error: ${errorMessage}` };
     }
   }
 

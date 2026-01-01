@@ -111,30 +111,6 @@ export function TaskInput({ onSubmit, onCancel, isRunning, disabled }: TaskInput
         )}
       </div>
 
-      {/* Example prompts */}
-      {!isRunning && !value && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {[
-            'Search Google for...',
-            'Click the login button',
-            'Fill out the form',
-          ].map((example) => (
-            <button
-              key={example}
-              onClick={() => setValue(example)}
-              className={clsx(
-                'text-xs px-2 py-1 rounded-lg',
-                'bg-gray-100 dark:bg-dark-hover',
-                'text-gray-500 dark:text-gray-400',
-                'hover:bg-gray-200 dark:hover:bg-dark-border',
-                'transition-colors duration-150'
-              )}
-            >
-              {example}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
